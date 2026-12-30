@@ -34,8 +34,7 @@ pub(crate) const MAX_MAX_WORKERS: usize = 10;
 pub(crate) const MIN_CONCURRENCY: usize = 1;
 pub(crate) const MAX_CONCURRENCY: usize = 100;
 pub(crate) const CONFIG_FILE: &str = "config.json";
-/// Default of the CLI, and of the GUI up to version 1.5.0. Relative to the
-/// directory the program was started in.
+/// Default of both the CLI and GUI, relative to the launch directory.
 pub(crate) const DEFAULT_DOWNLOAD_DIR: &str = "downloads";
 
 #[derive(Debug)]
@@ -128,16 +127,20 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Loads the config from the data folder. On the first launch it is imported
-    /// from the launch folder, or created when there is none.
+    /// Loads or creates the config in the portable data folder.
+    /// Migration is only needed when the data and launch folders differ.
     #[cfg(feature = "gui")]
     pub(crate) fn new(data_dir: &Path, launch_dir: &Path) -> (Self, Option<String>) {
         let config_path = data_dir.join(CONFIG_FILE);
         match Config::load(&config_path) {
             Ok(config) => (config, None),
             Err(Error::Io(ref io_error)) if io_error.kind() == ErrorKind::NotFound => {
-                migration::migrate(launch_dir, data_dir)
-                    .unwrap_or_else(|| (save_default(&config_path), None))
+                if data_dir == launch_dir {
+                    (save_default(&config_path), None)
+                } else {
+                    migration::migrate(launch_dir, data_dir)
+                        .unwrap_or_else(|| (save_default(&config_path), None))
+                }
             }
             Err(load_error) => {
                 error!("Failed to load config: {load_error}");
@@ -364,19 +367,15 @@ fn build_vanilla_theme() -> Theme {
     )
 }
 
-/// Folder for the config, the saved session and the log.
+/// The launch folder contains the config, saved session and log. This also
+/// lets CLI callers isolate each run by setting the process working directory.
 pub(crate) fn data_dir() -> PathBuf {
-    // Without a home folder, the files go where the app was started.
-    dirs::data_local_dir().map_or_else(PathBuf::new, |folder| folder.join("giga-grabber"))
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-/// Folder for downloads when the user has not chosen one.
+/// Default downloads stay relative so moving the portable folder keeps working.
 pub(crate) fn default_download_dir() -> PathBuf {
-    // Linux only names a download folder when the desktop has set one up.
-    dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .unwrap_or_default()
-        .join("Giga Grabber")
+    PathBuf::from(DEFAULT_DOWNLOAD_DIR)
 }
 
 /// Creates a download folder when needed and checks that files can be saved in it.

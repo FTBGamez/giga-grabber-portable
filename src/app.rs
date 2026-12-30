@@ -17,7 +17,6 @@ use iced::time::every;
 use iced::widget::{Row, container, text};
 use iced::{Element, Font, Length, Subscription, Task, Theme, window};
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,8 +84,7 @@ impl App {
     fn new() -> (Self, Task<Message>) {
         // load config from disk, falling back to a default config if needed
         let data_dir = data_dir();
-        let launch_dir = env::current_dir().unwrap_or_default();
-        let (config, error_modal) = Config::new(&data_dir, &launch_dir);
+        let (config, error_modal) = Config::new(&data_dir, &data_dir);
         let app = Self::from_config(config, &data_dir, error_modal);
         let task = if app.settings.config.check_for_updates {
             Self::check_for_updates(false)

@@ -9,3 +9,9 @@ downloads
 .omo
 .cursor
 .codegraph
+config.json.backup.*
+giga-grabber.old.log
+download-session.json
+download-session.lock
+download-session.json.backup.*
+.download-session.json.tmp

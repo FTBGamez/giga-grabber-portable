@@ -1,4 +1,7 @@
-# Giga Grabber
+# Giga Grabber Portable
+
+A portable fork of [Giga Grabber](https://github.com/chanderlud/giga-grabber) that restores working-directory storage while retaining upstream download and UI features.
+
 A fast and stable [Mega](https://mega.nz) downloader using Reqwest for HTTP and Iced for the UI. Learn more on [chanchan.dev](https://chanchan.dev/work/giga-grabber).
 
 ## Features
@@ -89,23 +92,27 @@ Hide the parts of the downloads page you don't need, choose a layout preset, sty
 ![Graph settings with a live preview](https://chanchan.dev/cdn-cgi/image/width=828,fit=scale-down,format=auto/images/projects/giga-grabber/settings-graphs-v1.4.1.png)
 
 ## Where Files Are Kept
-The app saves downloads in `Giga Grabber` inside your Downloads folder, unless you choose another folder in the settings. The CLI saves them in `downloads` inside the current directory, unless you use `--output`.
+Both the GUI and CLI use the current working directory, as in Giga Grabber 1.5.0 and earlier. Launch the executable from the folder where you want its files to live.
 
-The settings, saved downloads and log are kept in one folder:
-
-| System | Folder |
+| File or folder | Portable location |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\giga-grabber` |
-| macOS | `~/Library/Application Support/giga-grabber` |
-| Linux | `~/.local/share/giga-grabber` |
+| Settings | `config.json` |
+| Saved downloads | `download-session.json` (and its lock file) |
+| Logs | `giga-grabber.log` |
+| Default downloads | `downloads/` |
 
-Version 1.5.0 and earlier kept these files in the folder the app was started in. To bring them along, start the new version from that folder the first time. Your downloads then keep going to the same place as before.
+The GUI can still use a custom download folder and the CLI still supports `--output`. Relative download paths remain relative when moving the portable folder; explicitly chosen absolute paths continue to point to their original locations. No AppData folder is required.
+
+If upgrading from upstream 1.5.1 or later, close Giga Grabber and copy your existing config and saved session from its data directory into the launch folder. Existing absolute download paths are preserved; use the default folder or edit the config to a relative path for a relocatable setup. Older portable installs can continue using their current launch folder without migration.
+
+## Building Releases
+Push a version tag (for example, `v1.5.2`) matching the Cargo package version to trigger the Build Release workflow. It builds standalone binaries for Windows, Linux and macOS, generates build attestations and publishes a GitHub Release. Enable Actions in the fork if GitHub has disabled inherited workflows.
 
 ## Verify Release Provenance
 Release binaries include GitHub Actions build provenance. After downloading a release asset, verify it with the GitHub CLI:
 
 ```shell
-gh attestation verify --owner chanderlud <filename-or-url>
+gh attestation verify --owner FTBGamez <filename-or-url>
 ```
 
 ## Contributing

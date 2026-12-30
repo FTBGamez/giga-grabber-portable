@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::fmt::Display;
 
 const LATEST_RELEASE_API_URL: &str =
-    "https://api.github.com/repos/chanderlud/giga-grabber/releases/latest";
+    "https://api.github.com/repos/FTBGamez/giga-grabber-portable/releases/latest";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReleaseInfo {
     pub(crate) version: String,
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
 
     const LATEST_RELEASE_PAGE_URL: &str =
-        "https://github.com/chanderlud/giga-grabber/releases/latest";
+        "https://github.com/FTBGamez/giga-grabber-portable/releases/latest";
 
     #[test]
     fn detects_newer_v_prefixed_tag() {

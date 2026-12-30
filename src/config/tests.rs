@@ -126,3 +126,44 @@ fn restoring_downloads_is_on_for_new_users_and_unchanged_for_others() {
         assert!(!config.persist_download_sessions);
     }
 }
+
+#[test]
+fn portable_config_and_downloads_survive_moving_the_launch_folder() {
+    let parent = tempfile::tempdir().unwrap();
+    let original = parent.path().join("portable old");
+    let moved = parent.path().join("portable new");
+    std::fs::create_dir(&original).unwrap();
+
+    let (mut config, problem) = Config::new(&original, &original);
+    assert_eq!(problem, None);
+    assert_eq!(config.download_dir(), std::path::PathBuf::from("downloads"));
+    config.max_workers = 4;
+    config.download_dir = Some("media/Live — Köln".into());
+    config.save(&original.join(super::CONFIG_FILE)).unwrap();
+
+    use crate::session::persistence::{self, DownloadSessionRecord, SESSION_FILE};
+
+    let records = [DownloadSessionRecord {
+        source_url: "https://mega.nz/file/QaUz1JqS#key".to_string(),
+        node_handle: "QaUz1JqS".to_string(),
+        output_root: config.download_dir.clone(),
+        destination_dir: "Concert recordings".into(),
+        file_name: Some("Encore.flac".to_string()),
+        expected_size: 2_097_152,
+        stopped: None,
+    }];
+    persistence::store(&original.join(SESSION_FILE), &records).unwrap();
+    std::fs::rename(&original, &moved).unwrap();
+
+    let (config, problem) = Config::new(&moved, &moved);
+    assert_eq!(problem, None);
+    assert_eq!(config.max_workers, 4);
+    assert_eq!(
+        config.download_dir(),
+        std::path::PathBuf::from("media/Live — Köln")
+    );
+    assert_eq!(
+        persistence::load_from(&moved.join(SESSION_FILE)).unwrap(),
+        records
+    );
+}
