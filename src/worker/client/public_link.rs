@@ -35,6 +35,13 @@ impl PublicLink {
     /// - https://mega.nz/#F!ID!KEY!HANDLE and https://mega.nz/#F!ID!KEY?HANDLE
     pub(crate) fn parse(link: &str) -> Result<Self> {
         let link = link.trim();
+        let normalized;
+        let link = if link.starts_with("www.") {
+            normalized = format!("https://{link}");
+            &normalized
+        } else {
+            link
+        };
         let url = Url::parse(link).with_context(|| format!("unsupported MEGA URL: {link}"))?;
         let host = url.host_str().unwrap_or_default();
         let is_mega = matches!(
@@ -165,6 +172,7 @@ mod tests {
             format!("https://mega.nz/#!YfNngDKR!{FILE_KEY}"),
             format!("https://mega.co.nz/#!YfNngDKR!{FILE_KEY}"),
             format!("http://www.mega.nz/file/YfNngDKR#{FILE_KEY}"),
+            format!("www.mega.nz/file/YfNngDKR#{FILE_KEY}"),
             format!("  https://mega.nz/file/YfNngDKR#{FILE_KEY}\r\n"),
         ] {
             assert_eq!(PublicLink::parse(&link).expect(&link), expected);

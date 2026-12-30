@@ -16,10 +16,13 @@ A fast and stable [Mega](https://mega.nz) downloader using Reqwest for HTTP and 
 - Links to a single file or folder inside a share download only that item.
 - Choose where files are saved, in the settings or with `--output`.
 - Downloads continue by themselves when MEGA's bandwidth limit ends.
+- Native MEGA v2 CloudRAID support with bounded-memory XOR recovery, resume, and checksum verification.
+- Explicit failure for unreadable share nodes and incomplete or incorrectly sized files.
+- CLI recovery rounds retry only failed files after their ordinary retry budget is exhausted.
 
 ## CLI Usage
 ```shell
-Usage: giga_grabber.exe [OPTIONS] [URL]...
+Usage: "MEGA Downloader.exe" [OPTIONS] [URL]...
 
 Arguments:
   [URL]...
@@ -64,6 +67,9 @@ Options:
       --proxy-file <FILE>
           Text file with one proxy per line. An address without a scheme is an HTTP proxy
 
+      --recovery-rounds <RECOVERY_ROUNDS>
+          Additional passes over failed files only (0-5, default: 1)
+
       --wait-for-quota
           Wait for MEGA's bandwidth limit to end and continue, which can take hours
 
@@ -106,7 +112,10 @@ The GUI can still use a custom download folder and the CLI still supports `--out
 If upgrading from upstream 1.5.1 or later, close Giga Grabber and copy your existing config and saved session from its data directory into the launch folder. Existing absolute download paths are preserved; use the default folder or edit the config to a relative path for a relocatable setup. Older portable installs can continue using their current launch folder without migration.
 
 ## Building Releases
-Push a version tag (for example, `v1.5.2`) matching the Cargo package version to trigger the Build Release workflow. It builds standalone binaries for Windows, Linux and macOS, generates build attestations and publishes a GitHub Release. Enable Actions in the fork if GitHub has disabled inherited workflows.
+Push a version tag (for example, `v1.5.2`) matching the Cargo package version to trigger the Build Release workflow. It builds standalone binaries for Windows, Linux and macOS, generates build attestations and publishes a GitHub Release. Enable Actions in the fork if GitHub has disabled inherited workflows. Each Windows architecture is distributed in a ZIP containing exactly `MEGA Downloader.exe`; the x64 executable is also uploaded separately. The Rust build target retains its original name for upstream compatibility.
+
+## NaticAi Compatibility
+The downloader incorporates the transport-level recovery workarounds from NaticAi: MEGA v2 CloudRAID, verified resumption, missing-file retries and strict file-count/size error handling, in addition to upstream filename normalization, link parsing and quota handling. The CLI uses the original positional URL and working-directory layout. The separate NaticAi archive-processing and gallery routing script remains responsible for extraction and transactional commits. Its hash-pinned embedded executable must be updated separately to use this build.
 
 ## Verify Release Provenance
 Release binaries include GitHub Actions build provenance. After downloading a release asset, verify it with the GitHub CLI:

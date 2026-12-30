@@ -105,6 +105,10 @@ pub(crate) struct CliArgs {
     )]
     pub(crate) proxy_file: Option<PathBuf>,
 
+    /// Additional passes over terminally failed files only
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(0..=5))]
+    pub(crate) recovery_rounds: u8,
+
     /// Wait for MEGA's bandwidth limit to end and continue
     #[arg(
         long,
@@ -220,6 +224,7 @@ struct RunSummary {
     failed: Vec<String>,
     unverified: Vec<String>,
     unfinished: usize,
+    recoverable: Vec<Download>,
 }
 
 impl RunSummary {
@@ -227,10 +232,15 @@ impl RunSummary {
         match outcome {
             TransferOutcome::Completed => self.completed += 1,
             TransferOutcome::Cancelled => self.unfinished += 1,
-            TransferOutcome::Unverified(path) => self.unverified.push(path.display().to_string()),
-            TransferOutcome::Failed(reason) => self
-                .failed
-                .push(format!("{}: {reason}", download.final_path().display())),
+            TransferOutcome::Unverified(path) => {
+                self.unverified.push(path.display().to_string());
+                self.recoverable.push(download.retry());
+            }
+            TransferOutcome::Failed(reason) => {
+                self.failed
+                    .push(format!("{}: {reason}", download.final_path().display()));
+                self.recoverable.push(download.retry());
+            }
         }
     }
 
@@ -323,7 +333,8 @@ async fn run_cli(args: CliArgs) -> Result<bool> {
     } else {
         LimitPolicy::Stop
     };
-    let summary = download_files(client, config, downloads, policy).await?;
+    let summary =
+        download_with_recovery(client, config, downloads, policy, args.recovery_rounds).await?;
 
     for failure in &summary.failed {
         eprintln!("Failed: {failure}");
@@ -378,6 +389,34 @@ async fn load_files(client: &MegaClient, link: &RequestedLink) -> Result<Vec<Meg
     fetch_files(client, &PublicLink::parse(&link.text)?).await
 }
 
+/// Retry only terminal failures with a fresh retry budget, retaining partial
+/// files. Do not start another round when quota or other unfinished work
+/// stopped the session.
+async fn download_with_recovery<D: DownloadDriver>(
+    client: D,
+    config: Config,
+    downloads: Vec<Download>,
+    policy: LimitPolicy,
+    rounds: u8,
+) -> Result<RunSummary> {
+    let mut summary = download_files(client.clone(), config.clone(), downloads, policy).await?;
+    for round in 1..=rounds {
+        if summary.unfinished != 0 || summary.recoverable.is_empty() {
+            break;
+        }
+        let remaining = std::mem::take(&mut summary.recoverable);
+        eprintln!(
+            "Recovery round {round}/{rounds}: retrying {} unresolved file(s)",
+            remaining.len()
+        );
+        let mut recovered =
+            download_files(client.clone(), config.clone(), remaining, policy).await?;
+        recovered.completed += summary.completed;
+        summary = recovered;
+    }
+    Ok(summary)
+}
+
 /// Downloads every file with a progress bar and reports how each one ended.
 async fn download_files<D: DownloadDriver>(
     client: D,
@@ -385,6 +424,7 @@ async fn download_files<D: DownloadDriver>(
     downloads: Vec<Download>,
     policy: LimitPolicy,
 ) -> Result<RunSummary> {
+    let expected = downloads.len();
     let total_bytes: u64 = downloads.iter().map(|download| download.node.size).sum();
 
     // progress bar
@@ -519,6 +559,11 @@ async fn download_files<D: DownloadDriver>(
         }
     }
     summary.unfinished += session.handles().len();
+    // A prematurely drained session must never report a successful batch.
+    summary.unfinished = summary.unfinished.max(
+        expected
+            .saturating_sub(summary.completed + summary.failed.len() + summary.unverified.len()),
+    );
     if summary.succeeded() {
         pb.finish();
     } else {

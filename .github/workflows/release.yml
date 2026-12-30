@@ -79,27 +79,39 @@ jobs:
 
       # -------------------- Windows --------------------
       - name: Package Windows binary
+        id: package-windows
         if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows'
         shell: pwsh
         run: |
           $version = "${{ steps.vars.outputs.version }}"
           $arch = "${{ matrix.arch }}"
-          $out = "giga-grabber-$version-windows-standalone-$arch.exe"
-          Write-Host "Output: $out"
-          Move-Item "target/release/giga_grabber.exe" "target/release/$out"
+          $out = "MEGA-Downloader-$version-windows-$arch.zip"
+          $exe = "target/release/MEGA Downloader.exe"
+          Move-Item -LiteralPath "target/release/giga_grabber.exe" -Destination $exe
+          Compress-Archive -LiteralPath $exe -DestinationPath "target/release/$out"
+          "name=$out" >> $env:GITHUB_OUTPUT
 
-      - name: Attest Windows binary
+      - name: Attest Windows binary and archive
         if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows'
         uses: actions/attest@v4
         with:
-          subject-path: target/release/giga-grabber-${{ steps.vars.outputs.version }}-windows-standalone-${{ matrix.arch }}.exe
+          subject-path: |
+            target/release/MEGA Downloader.exe
+            target/release/${{ steps.package-windows.outputs.name }}
 
-      - name: Upload Windows artifact
+      - name: Upload Windows archive
         if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows'
         uses: actions/upload-artifact@v6
         with:
-          name: giga-grabber-${{ steps.vars.outputs.version }}-windows-standalone-${{ matrix.arch }}
-          path: target/release/giga-grabber-${{ steps.vars.outputs.version }}-windows-standalone-${{ matrix.arch }}.exe
+          name: MEGA-Downloader-${{ steps.vars.outputs.version }}-windows-${{ matrix.arch }}
+          path: target/release/${{ steps.package-windows.outputs.name }}
+
+      - name: Upload standalone Windows x64 executable
+        if: startsWith(github.ref, 'refs/tags/') && runner.os == 'Windows' && matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: MEGA-Downloader-windows-x64-executable
+          path: target/release/MEGA Downloader.exe
 
       # -------------------- Linux --------------------
       - name: Package Linux binary

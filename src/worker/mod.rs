@@ -78,7 +78,6 @@ impl Download {
 
     /// Creates a new download of the same file to the same path, with all
     /// retries available again.
-    #[cfg(feature = "gui")]
     pub(crate) fn retry(&self) -> Self {
         Self::for_path(
             self.node.clone(),
@@ -138,10 +137,10 @@ impl Download {
         self.destination_path().join(&self.file_name)
     }
 
-    /// Whether the final file exists. A folder in its place does not count.
+    /// Whether the final file exists at the expected size.
     pub(crate) async fn is_complete(&self) -> io::Result<bool> {
         match metadata(self.final_path()).await {
-            Ok(existing) => Ok(existing.is_file()),
+            Ok(existing) => Ok(existing.is_file() && existing.len() == self.node.size),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
@@ -380,7 +379,7 @@ async fn prepare_destination(download: &Download) -> io::Result<bool> {
             io::ErrorKind::IsADirectory,
             format!("a folder named {} is in the way", download.file_name),
         )),
-        Ok(_) => Ok(true),
+        Ok(existing) => Ok(existing.is_file() && existing.len() == download.node.size),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }

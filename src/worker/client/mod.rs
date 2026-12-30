@@ -12,7 +12,7 @@ use cipher::StreamCipherSeek;
 use cipher::{BlockModeDecrypt, KeyIvInit, StreamCipher};
 use ctr::Ctr128BE;
 use futures::StreamExt;
-use log::{error, warn};
+use log::warn;
 use reqwest::{Client, Proxy, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 mod checksum;
+mod cloudraid;
 mod public_link;
 use checksum::FileMac;
 pub(crate) use public_link::{LinkTarget, PublicLink};
@@ -139,7 +140,19 @@ impl MegaClient {
 
     async fn transfer_file(&self, download: &Download, dest_path: &Path) -> Result<TransferEnd> {
         download.record_request();
-        let (download_url, remote_size) = self.get_download_url(&download.node).await?;
+        let (source, remote_size) = self.get_download_url(&download.node).await?;
+        if remote_size != download.node.size {
+            bail!(
+                "MEGA file size changed from {} to {remote_size} bytes",
+                download.node.size
+            );
+        }
+        let download_url = match source {
+            DownloadSource::Direct(url) | DownloadSource::Single([url]) => url,
+            DownloadSource::CloudRaid(urls) => {
+                return cloudraid::transfer(self, download, dest_path, &urls, remote_size).await;
+            }
+        };
 
         // figure out resume offset & open file accordingly
         let (mut file, mut resume_from, mut durable_len) = if dest_path.exists() {
@@ -157,10 +170,13 @@ impl MegaClient {
                     0,
                     0,
                 )
-            } else if local_len >= remote_size {
-                // already complete or bigger than the remote size; assume done
+            } else if local_len == remote_size {
+                // A full-size partial still has to pass the checksum.
                 download.set_downloaded(remote_size);
                 return Ok(TransferEnd::Finished { resumed: true });
+            } else if local_len > remote_size {
+                // An oversized partial cannot represent this file.
+                (fs::File::create(dest_path).await?, 0, 0)
             } else {
                 // resume with some rewind.
                 let resume_from = local_len.saturating_sub(RESUME_REWIND);
@@ -251,6 +267,9 @@ impl MegaClient {
                 chunk_option = stream.next() => {
                     if let Some(chunk) = chunk_option {
                         let mut buf = chunk?.to_vec();
+                        if buf.len() as u64 > remote_size.saturating_sub(written_through) {
+                            bail!("MEGA sent more data than the declared file size");
+                        }
                         ctr.apply_keystream(&mut buf);
                         file.write_all(&buf).await?;
                         written_through = written_through.saturating_add(buf.len() as u64);
@@ -272,7 +291,7 @@ impl MegaClient {
     }
 
     /// Call the MEGA `g` (download) command and return the URL
-    async fn get_download_url(&self, node: &Node) -> Result<(String, u64)> {
+    async fn get_download_url(&self, node: &Node) -> Result<(DownloadSource, u64)> {
         let is_standalone_file = node.parent.is_none();
 
         let url = {
@@ -290,6 +309,7 @@ impl MegaClient {
             ApiRequest::Download {
                 g: 1,
                 ssl: 2,
+                v: 2,
                 p: Some(node.handle.clone()),
                 n: None,
             }
@@ -297,6 +317,7 @@ impl MegaClient {
             ApiRequest::Download {
                 g: 1,
                 ssl: 2,
+                v: 2,
                 p: None,
                 n: Some(node.handle.clone()),
             }
@@ -334,7 +355,11 @@ impl MegaClient {
         }
 
         let resp: DownloadResponse = serde_json::from_value(value)?;
-        Ok((resp.download_url, resp.size))
+        Ok((
+            resp.download_url
+                .context("MEGA returned no download source")?,
+            resp.size,
+        ))
     }
 
     async fn fetch_public_file(
@@ -354,6 +379,7 @@ impl MegaClient {
         let request = ApiRequest::Download {
             g: 1,
             ssl: 2,
+            v: 2,
             p: Some(id.to_string()),
             n: None,
         };
@@ -518,9 +544,9 @@ impl MegaClient {
                 _ => continue, // skip unknown types
             };
 
-            // Skip nodes without keys.
+            // An unreadable file or folder must not silently disappear from a share.
             let Some(file_key_str) = file.key.as_deref() else {
-                continue;
+                bail!("MEGA share node {} has no decryption key", file.handle);
             };
 
             let mut node_material = None;
@@ -574,18 +600,23 @@ impl MegaClient {
             );
 
             if !has_candidate {
-                continue;
+                bail!(
+                    "No usable decryption key for MEGA share node {}",
+                    file.handle
+                );
             }
 
             let Some((aes_key, aes_iv, file_mac, name)) = node_material else {
                 if let Some(error) = last_attr_error {
-                    error!(
-                        "failed to decrypt attributes for {}: {:?}",
-                        file.handle, error
+                    return Err(
+                        error.context(format!("Failed to decrypt MEGA share node {}", file.handle))
                     );
                 }
-                continue;
+                bail!("Invalid key material for MEGA share node {}", file.handle);
             };
+            if kind == NodeKind::File && file.size.is_none() {
+                bail!("MEGA share file {} has no size", file.handle);
+            }
 
             let node = Node {
                 name,
@@ -666,6 +697,7 @@ enum ApiRequest {
         g: i32,
         #[serde(rename = "ssl")]
         ssl: i32,
+        v: i32,
         #[serde(rename = "p", skip_serializing_if = "Option::is_none")]
         p: Option<String>,
         #[serde(rename = "n", skip_serializing_if = "Option::is_none")]
@@ -718,14 +750,23 @@ struct FetchNodesResponse {
     ok: Vec<SharedKey>,
 }
 
+/// A direct download or MEGA v2's six CloudRAID endpoints (parity first).
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum DownloadSource {
+    Direct(String),
+    Single([String; 1]),
+    CloudRaid([String; 6]),
+}
+
 /// Response for Download
 #[derive(Debug, Deserialize)]
 struct DownloadResponse {
-    #[serde(rename = "g")]
-    download_url: String,
+    #[serde(rename = "g", default)]
+    download_url: Option<DownloadSource>,
     #[serde(rename = "s")]
     size: u64,
-    #[serde(rename = "at")]
+    #[serde(rename = "at", default)]
     attr: String,
 }
 
@@ -847,6 +888,9 @@ fn decrypt_attrs(aes_key: &[u8; 16], attr_b64: &str) -> Result<String> {
         .decode(attr_b64)
         .context("invalid base64 attrs")?;
 
+    if buf.is_empty() || !buf.len().is_multiple_of(16) {
+        bail!("invalid MEGA attribute ciphertext length");
+    }
     let mut cbc = Decryptor::<Aes128>::new(aes_key.into(), &Default::default());
     for block in buf.as_chunks_mut::<16>().0 {
         cbc.decrypt_block(block.into());

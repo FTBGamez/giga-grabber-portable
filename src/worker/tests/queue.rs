@@ -60,7 +60,7 @@ async fn test_download_already_complete() {
     tokio::fs::create_dir_all(&download.file_path)
         .await
         .expect("create dir");
-    tokio::fs::write(&file_path, b"done")
+    tokio::fs::write(&file_path, vec![0u8; 2048])
         .await
         .expect("create existing file");
 
@@ -115,7 +115,17 @@ async fn test_restore_uses_bounded_partial_length_and_ignores_final_file() {
     #[cfg(feature = "gui")]
     assert_eq!(restored.progress(), 1.0);
 
-    tokio::fs::write(temp.path().join("archive.bin"), b"complete")
+    tokio::fs::write(temp.path().join("archive.bin"), b"short")
+        .await
+        .expect("write incorrectly sized final file");
+    assert!(
+        Download::restore(&file, Path::new("downloads"))
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    tokio::fs::write(temp.path().join("archive.bin"), vec![0u8; 1000])
         .await
         .expect("write final file");
     assert!(

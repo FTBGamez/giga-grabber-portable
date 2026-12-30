@@ -1,7 +1,7 @@
 //! What a run reports when it ends.
 
 use super::{driver, sequential};
-use crate::cli::{LimitPolicy, download_files};
+use crate::cli::{LimitPolicy, download_files, download_with_recovery};
 use crate::worker::tests::fake_driver::DriverAction;
 use crate::worker::tests::make_download;
 use std::time::{Duration, SystemTime};
@@ -91,5 +91,69 @@ async fn a_run_that_waits_for_the_limit_finishes_every_file() {
         driver.call_count(),
         4,
         "only the limited file is tried twice"
+    );
+}
+
+#[tokio::test]
+async fn recovery_retries_only_failed_files() {
+    let temp = TempDir::new().unwrap();
+    let downloads = ["cover.jpg", "track.flac", "booklet.pdf"]
+        .map(|name| make_download(name, 4, temp.path().to_path_buf()));
+    let driver = driver(vec![
+        DriverAction::Complete,
+        DriverAction::Fail("temporary failure".to_string()),
+        DriverAction::Complete,
+        DriverAction::Complete,
+    ]);
+    let summary = download_with_recovery(
+        driver.clone(),
+        sequential(),
+        downloads.to_vec(),
+        LimitPolicy::Stop,
+        1,
+    )
+    .await
+    .unwrap();
+    assert!(summary.succeeded());
+    assert_eq!(summary.completed, 3);
+    assert_eq!(driver.call_count(), 4);
+}
+
+#[tokio::test]
+async fn recovery_does_not_restart_a_quota_stopped_session() {
+    let temp = TempDir::new().unwrap();
+    let downloads = ["cover.jpg", "track.flac", "booklet.pdf"]
+        .map(|name| make_download(name, 4, temp.path().to_path_buf()));
+    let driver = driver(vec![
+        DriverAction::Fail("temporary failure".to_string()),
+        DriverAction::OutOfBandwidth(None),
+    ]);
+    let summary = download_with_recovery(
+        driver.clone(),
+        sequential(),
+        downloads.to_vec(),
+        LimitPolicy::Stop,
+        1,
+    )
+    .await
+    .unwrap();
+    assert!(!summary.succeeded());
+    assert_eq!(driver.call_count(), 2);
+}
+
+#[tokio::test]
+async fn incorrectly_sized_existing_files_are_downloaded_again() {
+    let temp = TempDir::new().unwrap();
+    std::fs::write(temp.path().join("track.flac"), b"x").unwrap();
+    let downloads = vec![make_download("track.flac", 4, temp.path().to_path_buf())];
+    let driver = driver(vec![DriverAction::Complete]);
+    let summary = download_files(driver.clone(), sequential(), downloads, LimitPolicy::Stop)
+        .await
+        .unwrap();
+    assert!(summary.succeeded());
+    assert_eq!(driver.call_count(), 1);
+    assert_eq!(
+        std::fs::read(temp.path().join("track.flac")).unwrap(),
+        b"fake"
     );
 }

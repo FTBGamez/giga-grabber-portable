@@ -317,7 +317,7 @@ fn decrypt_node_key_candidates_deduplicates_candidates() {
 }
 
 #[tokio::test]
-async fn fetch_public_folder_includes_and_skips_nodes_by_candidate_attr_results() {
+async fn fetch_public_folder_loads_valid_nodes_and_rejects_unreadable_nodes() {
     let root_handle = "root123";
     let root_key = [0xA1; 16];
     let root_key_b64 = URL_SAFE_NO_PAD.encode(root_key);
@@ -356,7 +356,7 @@ async fn fetch_public_folder_includes_and_skips_nodes_by_candidate_attr_results(
     });
 
     let cs_payload = json!([{
-        "f": vec![exact_node, fallback_node, skipped_node],
+        "f": vec![exact_node.clone(), fallback_node.clone()],
         "ok": Vec::<BTreeMap<String, String>>::new()
     }])
     .to_string();
@@ -375,11 +375,20 @@ async fn fetch_public_folder_includes_and_skips_nodes_by_candidate_attr_results(
 
     assert!(nodes.contains_key("exact-node"));
     assert!(nodes.contains_key("fallback-node"));
-    assert!(!nodes.contains_key("skipped-node"));
     assert_eq!(nodes["exact-node"].name, "exact.bin");
     assert_eq!(nodes["fallback-node"].name, "fallback.bin");
     assert_eq!(nodes["exact-node"].file_mac, Some([0x02; 8]));
     assert_eq!(nodes["fallback-node"].file_mac, Some([0x04; 8]));
+
+    let incomplete = json!([{"f": [exact_node, fallback_node, skipped_node]}]).to_string();
+    let (origin, bad_fixture) = spawn_single_cs_fixture(incomplete).await;
+    let client = MegaClient::new(reqwest::Client::new(), origin);
+    let error = client
+        .fetch_public_nodes(&link)
+        .await
+        .expect_err("incomplete share");
+    assert!(format!("{error:#}").contains("skipped-node"));
+    bad_fixture.await.unwrap();
 
     timeout(Duration::from_secs(2), fixture_task)
         .await
