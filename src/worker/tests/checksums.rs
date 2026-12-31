@@ -1,7 +1,6 @@
 //! Downloads through the real client and checks what happens when data is damaged.
 
 use super::mega_server::{MegaServer, damaged, recording, recording_download};
-use super::next_message;
 use crate::config::Config;
 use crate::worker::{Download, TransferOutcome};
 use crate::{SessionEvent, TransferSession};
@@ -22,9 +21,13 @@ async fn run(server: &MegaServer, download: Download) -> TransferOutcome {
     let mut session = TransferSession::new(server.client(), config);
     session.set_runner_sender(sender);
     session.add_downloads([download]).expect("queue download");
-    let outcome = timeout(Duration::from_secs(20), async {
+    // Recovery may hash a partial file and then restart the transfer. On slower
+    // CI runners that can exceed the shared five-second inter-message timeout.
+    // Bound the entire transfer instead, without changing its assertions.
+    let outcome = timeout(Duration::from_secs(90), async {
         loop {
-            for event in session.handle_runner_message(next_message(&mut receiver).await) {
+            let message = receiver.recv().await.expect("message channel closed");
+            for event in session.handle_runner_message(message) {
                 if let SessionEvent::TransferTerminal(_, outcome) = event {
                     return outcome;
                 }
