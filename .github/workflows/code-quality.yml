@@ -42,6 +42,10 @@ jobs:
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          # Native dependencies must not be shared across Linux distro versions.
+          prefix-key: v1-rust-ci
+          key: ${{ matrix.os }}
 
       - name: Check formatting
         run: cargo fmt --check
