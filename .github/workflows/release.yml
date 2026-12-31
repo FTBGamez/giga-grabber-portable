@@ -10,6 +10,16 @@ on:
         required: false
         type: string
         default: ""
+      targets:
+        description: "Build targets"
+        required: true
+        type: choice
+        default: personal
+        options:
+          - personal
+          - windows-x64
+          - linux-x64
+          - all
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,6 +41,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      matrix: ${{ steps.targets.outputs.matrix }}
     steps:
       - uses: actions/checkout@v6
       - name: Resolve release version
@@ -71,30 +82,52 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Select build targets
+        id: targets
+        shell: bash
+        env:
+          REQUESTED_TARGETS: ${{ inputs.targets }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          # Build on the older Linux baseline for compatibility with newer
+          # glibc-based distributions, including Arch Linux and Manjaro.
+          linux_x64 = {"os": "ubuntu-22.04", "arch": "x86_64"}
+          windows_x64 = {"os": "windows-latest", "arch": "x86_64"}
+          personal = [windows_x64, linux_x64]
+
+          # Keep the original upstream-style targets available on demand.
+          all_targets = personal + [
+              {"os": "ubuntu-24.04", "arch": "x86_64"},
+              {"os": "ubuntu-26.04", "arch": "x86_64"},
+              {"os": "ubuntu-24.04-arm", "arch": "aarch64"},
+              {"os": "windows-11-arm", "arch": "aarch64"},
+              {"os": "macos-latest", "arch": "aarch64"},
+          ]
+          profiles = {
+              "personal": personal,
+              "windows-x64": [windows_x64],
+              "linux-x64": [linux_x64],
+              "all": all_targets,
+          }
+          profile = os.environ.get("REQUESTED_TARGETS") or "personal"
+          if profile not in profiles:
+              raise SystemExit(f"Invalid build target profile: {profile}")
+          matrix = {"include": profiles[profile]}
+          print(f"Build target profile: {profile}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("matrix=" + json.dumps(matrix, separators=(",", ":")), file=out)
+          PY
+
   build:
     needs: prepare
     runs-on: ${{ matrix.os }}
 
     strategy:
       fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-26.04, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest]
-        rust: [stable]
-        include:
-          - os: ubuntu-22.04
-            arch: x86_64
-          - os: ubuntu-24.04
-            arch: x86_64
-          - os: ubuntu-26.04
-            arch: x86_64
-          - os: ubuntu-24.04-arm
-            arch: aarch64
-          - os: windows-latest
-            arch: x86_64
-          - os: windows-11-arm
-            arch: aarch64
-          - os: macos-latest
-            arch: aarch64
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v6
@@ -102,7 +135,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ matrix.rust }}
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Install Dependencies
