@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (leave blank to use Cargo.toml)"
+        description: "Release tag (e.g. 1.5.2.a or portable-test; blank uses Cargo.toml)"
         required: false
         type: string
         default: ""
@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   prepare:
-    name: Validate release version
+    name: Validate release tag
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -41,16 +41,24 @@ jobs:
         run: |
           manifest_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="${GITHUB_REF_NAME#v}"
+            tag="$GITHUB_REF_NAME"
+          elif [[ -z "$REQUESTED_VERSION" ]]; then
+            tag="v$manifest_version"
+          elif [[ "$REQUESTED_VERSION" =~ ^[0-9] ]]; then
+            tag="v$REQUESTED_VERSION"
           else
-            version="${REQUESTED_VERSION#v}"
-            version="${version:-$manifest_version}"
+            tag="$REQUESTED_VERSION"
           fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$version" != "$manifest_version" ]]; then
-            echo "::error::Release version must match Cargo.toml ($manifest_version)."
+          # Allow custom fork tags without changing the Rust package version.
+          # Restrict characters to those safe in Git refs, asset names and shell commands.
+          if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]] || ! git check-ref-format "refs/tags/$tag"; then
+            echo "::error::Invalid release tag. Use up to 80 letters, digits, dots, underscores or hyphens in a valid Git tag."
             exit 1
           fi
-          tag="v$version"
+          version="$tag"
+          if [[ "$tag" =~ ^v[0-9] ]]; then
+            version="${tag#v}"
+          fi
           # Never publish a binary for a different commit under an existing tag.
           if [[ "$GITHUB_REF_TYPE" != tag ]]; then
             refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
